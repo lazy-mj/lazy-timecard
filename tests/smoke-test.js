@@ -327,5 +327,56 @@ expect("RCMS 과제끼리 합산 안 됨", new Set(Object.values(mp)).size, 3);
 const mRes = Compare.run(pmsFiles[1].parsed, extFiles.find((e) => e.id === 12).parsed);
 expect("RCMS 과제2 짝 대조 전원 일치", mRes.rows.every((r) => ["match", "avg-match"].includes(r.verdict)), true);
 
+// ---- RCMS: 실제 캡처 OCR 에서 나온 모양 (이름만 더미) — PMS 없이 캡처만 올린 경우 ----
+//  - 합쳐진 칸 글자가 따로 떨어진 줄("과제색임자", "한국전자통신연구원", "참여연구자")
+//  - 이름 오독: 원→뭔(마바원/마바뭔), 의→워(나의라/나워라)
+//  - 다른 기관: 17 책임자 줄부터 (주)테스트텍 묶음, 기관명은 가운데 18번 줄에만
+const realLines = [
+  ["1 가나다 1973.04.13 내국인 35 2026.04.01 2026.07.31 기손인력",
+   "과제색임자",
+   "2 가나다 1973.04.13 내국인 30 2026.08.01 2026.12.31 기손인력",
+   "4 한국전자통신연구뭔 사아자 1972.03.12 내국인 55 2026.11.01 2026.12.31 기손인력",
+   "7 마바뭔 1970.01.10 내국인 45 2026.04.01 2026.08.31 기손인력"],
+  ["과제선택 678 6) 8 테스트 과제 99887701 0/1_ 테스트부 2026.04.01~2026.12.31 가나다 한국전자통신연구원",
+   "10. 연구개발기관 참여구분 성명 생년월일 내/외국인구분 인건비계상를 참여시작일 참여종료일 채용형태",
+   "7 마바원 1970.01.10 내국인 45 2026.04.01 2026.08.31 기존인력",
+   "8 마바뭔 1970.01.10 내국인 40 2026.09.01 2026.12.31 기손인력",
+   "13 차카타 1979.01.19 내국인 100 2026.07.01 2026.08.31 기손인력"],
+  ["13 차카타 1979.01.19 내국인 100 2026.07.01 2026.08.31 기손인력",
+   "14 참여연구자 나워라 1971.02.11 내국인 20 2026.04.01 2026.06.30 기존인력",
+   "한국전자통신연구원",
+   "15 나의라 1971.02.11 내국인 25 2026.07.01 2026.10.31 기손인력",
+   "16 연구지뭔인력 파하가 1978.09.18 내국인 25 2026.08.01 2026.12.31 기손인력",
+   "17 과제색임자 다라마 1975.06.15 내국인 30 2026.04.01 2026.12.31 기손인력",
+   "18 (주)테스트텍 바사아 1976.07.16 내국인 30 2026.04.01 2026.12.31 기손인력",
+   "참여연구자",
+   "19 자차카 1977.08.17 내국인 20 2026.04.01 2026.12.31 기손인력"],
+];
+const realRows = RcmsOcr.mergeRows(realLines.map(RcmsOcr.parseLines), []);
+const rr2 = (no) => realRows.find((r) => r.no === no);
+expect("OCR 실제: 떨어진 '과제색임자' 줄 → 1·2번 책임자", [rr2(1).lead, rr2(2).lead].join(","), "true,true");
+expect("OCR 실제: PMS 없으면 '명단에 없음' 표시 안 함", realRows.some((r) => r.nameUnknown), false);
+expect("OCR 실제: 마바뭔/마바원 → 마바원 (7·8번)", [rr2(7).name, rr2(8).name].join(","), "마바원,마바원");
+expect("OCR 실제: 마바원 기간 두 줄로 묶임", [rr2(7).part, rr2(8).part].map((p) => p && `${p.index}/${p.count}`).join(","), "1/2,2/2");
+expect("OCR 실제: 나워라/나의라 → 같은 사람 기간 두 줄", [rr2(14).name, rr2(15).name, rr2(14).part && rr2(14).part.count].join(","), "나의라,나의라,2");
+expect("OCR 실제: PMS 없이도 다른 기관 17~19 제외", realRows.filter((r) => r.excluded).map((r) => r.no).join(","), "17,18,19");
+expect("OCR 실제: 우리 기관 16번은 남김", !!rr2(16).excluded, false);
+expect("OCR 실제: 과제선택 줄의 과제번호", RcmsOcr.projectHeader(realLines[1]), "99887701");
+
+// ---- RCMS: 같은 사람이 같은 기간으로 두 줄(계상률만 다름) — RCMS 에 실제로 있음 → 합치지 않고 안내 ----
+const dupLines = [["1 과제책임자 가나다 1973.04.13 내국인 30 2026.08.01 2026.12.31 기존인력",
+  "2 라마바 1974.05.14 내국인 78 2026.01.01 2026.07.31 기존인력",
+  "3 라마바 1974.05.14 내국인 100 2026.01.01 2026.07.31 기존인력"]];
+const dupRows = RcmsOcr.mergeRows(dupLines.map(RcmsOcr.parseLines), ["가나다", "라마바"]);
+expect("RCMS 같은 기간 두 줄은 합치지 않음", dupRows.filter((r) => r.name === "라마바").length, 2);
+const dupPms = SystemRegistry.get("PMS").parse([...splitHead("99RC0030"),
+  pmsRow("가나다", "00031/테스트실/책임연구원", "", "26/08/01 ~ 26/12/31 : 30%", [0, 0, 0, 0, 30, 30, 30, 30, 30], "사업책임자"),
+  pmsRow("라마바", "00032/테스트실/연구원", "", "26/04/01 ~ 26/07/31 : 100%", [100, 100, 100, 100, 0, 0, 0, 0, 0])]);
+const dupRes = Compare.run(dupPms, RcmsOcr.toParsed(dupRows));
+const dupR = dupRes.rows.find((r) => r.name === "라마바");
+expect("RCMS 같은 기간 두 줄 → 불일치", dupR.verdict, "mismatch");
+expect("RCMS 같은 기간 두 줄 → 평균 칸 78·100 (0 아님)", dupR.monthly.irisAvgText, "78·100");
+expect("RCMS 같은 기간 두 줄 안내", /같은 기간\(.+\)에 RCMS 줄이 2개 \(78%·100%\)/.test(dupR.monthly.avgNote), true);
+
 if (failed) { console.log(`\n❌ ${failed}개 실패`); process.exit(1); }
 console.log("\n✅ 스모크 테스트 통과");

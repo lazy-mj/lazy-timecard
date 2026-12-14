@@ -696,6 +696,10 @@ tbody.person > tr:last-child > td { border-bottom: 1px solid #C9D3DF; }
 .proj-block .table-wrap { background: var(--card); }
 
 tr.note-row td { text-align: left; }
+/* 안내 줄은 줄바꿈 허용: 긴 안내(예: RCMS 참여기간별 비교)가 한 줄로 늘어나 표 전체를 카드 밖으로 밀어내던 문제 */
+table.grid tr.note-row td { white-space: normal; word-break: keep-all; }
+.multi { display: inline-flex; flex-direction: column; line-height: 1.15; font-size: 12.5px; vertical-align: middle; }
+.multi > span + span { border-top: 1px dotted currentColor; }
 .nt { align-items: flex-start; }
 .nt .ic { margin-top: 3px; flex-shrink: 0; }
 

@@ -75,7 +75,7 @@ window.RcmsUi = (() => {
   function assign() {
     const done = S().images.filter((i) => i.lines);
     const keys = RcmsOcr.assignBundles(done.map((i) => ({
-      rows: i.lines.map(RcmsOcr.parseLine).filter(Boolean),
+      rows: RcmsOcr.parseLines(i.lines),
       header: RcmsOcr.projectHeader(i.lines),
       manual: i.manual,
     })));
@@ -103,7 +103,7 @@ window.RcmsUi = (() => {
       const sig = imgs.map((i) => i.id).join(",");
       const prev = S().bundles[key];
       if (prev && prev.edited && prev.sig === sig && !force) { next[key] = prev; continue; }
-      next[key] = { rows: RcmsOcr.mergeRows(imgs.map((i) => i.lines.map(RcmsOcr.parseLine).filter(Boolean)), names), edited: false, sig };
+      next[key] = { rows: RcmsOcr.mergeRows(imgs.map((i) => RcmsOcr.parseLines(i.lines)), names), edited: false, sig };
     }
     S().bundles = next;
     sync();

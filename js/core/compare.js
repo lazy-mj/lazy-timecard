@@ -163,11 +163,18 @@ window.Compare = (() => {
     }
     const onlyOneSide = keys.some((k) => !!(baseMonths[k] && baseMonths[k].rate > 0) !== !!(ext.months[k] && ext.months[k].rate > 0));
     const baseAvg = P.averageRate(baseMonths), extAvg = P.averageRate(ext.months);
-    const detail = groups.map((g) => `${g.label} RCMS ${g.rate}% ${g.eq ? "=" : g.near ? "≈" : "≠"} PMS ${round2(g.baseAvg)}%`).join(" · ");
+    // 같은 기간 줄이 여러 개면(RCMS 에 실제로 같은 기간 두 줄이 있기도 함) 따로 짚어준다
+    const sameSpan = groups.filter((g, i) => groups.findIndex((h) => h.label === g.label) !== i).map((g) => g.label);
+    const dupNote = sameSpan.length
+      ? [...new Set(sameSpan)].map((l) => `같은 기간(${l})에 RCMS 줄이 ${groups.filter((g) => g.label === l).length}개 (${groups.filter((g) => g.label === l).map((g) => g.rate + "%").join("·")}) — RCMS 입력을 확인해주세요`).join(" / ") + " · "
+      : "";
+    const detail = dupNote + groups.map((g) => `${g.label} RCMS ${g.rate}% ${g.eq ? "=" : g.near ? "≈" : "≠"} PMS ${round2(g.baseAvg)}%`).join(" · ");
     const out = {
       cells, mismatch, review, partial, compared,
       baseAvg: round2(baseAvg.avg), baseMonthsCount: baseAvg.count,
       irisAvg: round2(extAvg.avg), irisMonthsCount: Object.keys(ext.months).length,
+      // 같은 기간 줄이 겹치면 그 달의 RCMS 값이 하나로 정해지지 않아 평균이 0 으로 나오므로, 평균 칸도 월 칸처럼 "78·100" 으로 보여준다
+      irisAvgText: sameSpan.length ? [...new Set(groups.map((g) => g.rate))].join("·") : "",
       verdict: "match", avgNote: `RCMS 참여기간 ${groups.length}줄 — ${detail}`, byPeriod: groups.map((g) => ({ label: g.label, rate: g.rate, baseAvg: round2(g.baseAvg), eq: g.eq, near: g.near })),
     };
     if (!Object.keys(baseMonths).length) { out.verdict = "nodata"; return out; }

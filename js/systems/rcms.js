@@ -50,7 +50,9 @@ window.RcmsOcr = (() => {
     const d = img.data;
     for (let i = 0; i < d.length; i += 4) {
       const y = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-      const v = y < 150 ? 0 : 255; // 선택된 줄의 연한 파랑 배경도 흰색으로
+      // 기준 185: 150 이면 글자 획이 깎여 원→뭔, 의→워, 기존→기손 으로 잘못 읽었다 (실제 캡처 21줄: 150 → 이름 18/21, 185 → 21/21).
+      // 선택된 줄의 연한 파랑 배경(밝기 ≈220)은 여전히 흰색으로 날아간다.
+      const v = y < 185 ? 0 : 255;
       d[i] = d[i + 1] = d[i + 2] = v;
     }
     g.putImageData(img, 0, 0);
@@ -119,11 +121,42 @@ window.RcmsOcr = (() => {
     void tokens;
     const orgText = birth ? text.slice(0, birth.idx) : text;
     return {
-      no, name, lead, foreign, rate, otherOrg: otherOrgIn(orgText),
+      no, name, lead, foreign, rate, otherOrg: otherOrgIn(orgText), ourOrg: isOurOrg(orgText),
       birth: birth ? `${birth.y}.${String(birth.m).padStart(2, "0")}.${String(birth.d).padStart(2, "0")}` : "",
       start: work[0] ? `${work[0].y}.${String(work[0].m).padStart(2, "0")}.${String(work[0].d).padStart(2, "0")}` : "",
       end: work[1] ? `${work[1].y}.${String(work[1].m).padStart(2, "0")}.${String(work[1].d).padStart(2, "0")}` : "",
     };
+  }
+
+  // 캡처 한 장의 줄들 → 사람 줄. 합쳐진 칸(기관·참여구분)의 글자가 따로 떨어진 줄로 읽히면
+  // (예: "과제책임자", "한국전자통신연구원" 만 있는 줄) 바로 위·아래 사람 줄에 붙인다.
+  function parseLines(lines) {
+    const rows = [];
+    const pending = []; // { at: 위쪽 사람 줄 index, kind, label }
+    for (const t of lines || []) {
+      const r = parseLine(t);
+      if (r) { rows.push(r); continue; }
+      if (/~|과제선택|생년월일|참여구분/.test(t)) continue; // 과제선택 줄·머리줄
+      const at = rows.length - 1;
+      if (/책임자|색임자|임자/.test(t)) pending.push({ at, kind: "lead" });
+      if (isOurOrg(t)) pending.push({ at, kind: "our" });
+      else { const o = otherOrgIn(t); if (o) pending.push({ at, kind: "other", label: o }); }
+    }
+    for (const p of pending) {
+      const prev = rows[p.at], next = rows[p.at + 1];
+      if (p.kind === "lead") {
+        // 책임자 칸이 두 줄(같은 사람의 기간별 줄)에 걸치면 둘 다, 아니면 아래 줄
+        if (prev && next && prev.birth === next.birth) { prev.lead = true; next.lead = true; }
+        else if (next) next.lead = true;
+        else if (prev) prev.lead = true;
+      } else {
+        const r = prev || next;
+        if (!r) continue;
+        if (p.kind === "our") r.ourOrg = true;
+        else if (!r.otherOrg) r.otherOrg = p.label;
+      }
+    }
+    return rows;
   }
 
   // ---------- 과제 구분 ----------
@@ -213,6 +246,7 @@ window.RcmsOcr = (() => {
   // ---------- 여러 캡처 합치기 ----------
   // 같은 줄 = 생년월일이 같고 (No. 가 같거나, 참여시작일·종료일이 같음).
   // 생년월일만 같고 기간이 다르면 = 같은 사람의 다른 참여기간 → 따로 둔다.
+  // (RCMS 에는 실제로 같은 사람·같은 기간 줄이 두 개 있기도 해서(계상률만 다름), No. 가 다르면 합치지 않는다)
   function sameRow(o, r) {
     if (!o.birth || o.birth !== r.birth) return false;
     if (o.no != null && r.no != null) return o.no === r.no;
@@ -236,24 +270,68 @@ window.RcmsOcr = (() => {
           }
           same.lead = same.lead || r.lead;
           same.otherOrg = same.otherOrg || r.otherOrg;
+          same.ourOrg = same.ourOrg || r.ourOrg;
+          if (r.name) same.nameHits.push(r.name);
           if (same.no == null && r.no != null) same.no = r.no;
         } else {
-          out.push({ ...r, ocrNames: r.name ? [r.name] : [], sources: new Set([imgIdx + 1]), conflicts: {} });
+          out.push({ ...r, ocrNames: r.name ? [r.name] : [], nameHits: r.name ? [r.name] : [], sources: new Set([imgIdx + 1]), conflicts: {} });
         }
       }
     });
-    // 이름 정하기: 여러 캡처의 이름 중 PMS 명단에 그대로 있는 것 우선 → 없으면 가장 비슷한 PMS 이름
+    // 생년월일이 같고 이름이 비슷한 줄 = 같은 사람 (OCR이 줄마다 다르게 읽은 경우, 예: 나의라/나워라).
+    // 그 사람의 모든 줄·캡처에서 읽은 이름을 모아 한 이름으로 맞춘다.
+    const people = [];
     for (const r of out) {
-      const exact = r.ocrNames.find((n) => pmsNames.includes(n));
-      if (exact) { r.name = exact; r.nameFixed = r.ocrNames.length > 1 && r.ocrNames.some((n) => n !== exact) ? r.ocrNames.filter((n) => n !== exact).join(", ") : ""; continue; }
-      const best = r.ocrNames.map((n) => bestName(n, pmsNames)).filter(Boolean).sort((a, b) => (b.score || 1) - (a.score || 1))[0];
-      if (best) { r.name = best.name; r.nameFixed = r.ocrNames.join(", "); }
-      else { r.name = r.ocrNames[0] || ""; r.nameFixed = ""; r.nameUnknown = true; }
+      const p = people.find((x) => x.birth === r.birth && r.birth && x.rows.some((y) => similarity(y.ocrNames[0] || "", r.ocrNames[0] || "") >= 0.5));
+      if (p) p.rows.push(r); else people.push({ birth: r.birth, rows: [r] });
     }
-    // 다른 기관 줄: 기관명이 그 줄에 찍혔거나, 다른 기관이 보이는 캡처에서 PMS 명단에 없는 이름
+    // OCR이 잘 틀리는 글자(원→뭔, 의→워)가 든 이름은 덜 믿는다 — 이 오독은 여러 번 반복되기도 해서 빈도보다 먼저 본다
+    const odd = (n) => (/[뭔뭐워뤈]/.test(n) ? 1 : 0);
+    for (const p of people) {
+      const hits = p.rows.flatMap((r) => r.nameHits);
+      const all = [...new Set(p.rows.flatMap((r) => r.ocrNames))];
+      let name = all.find((n) => pmsNames.includes(n));
+      let fixed = false, unknown = false;
+      if (!name) {
+        const best = all.map((n) => bestName(n, pmsNames)).filter(Boolean).sort((a, b) => (b.score || 1) - (a.score || 1))[0];
+        if (best) { name = best.name; fixed = true; }
+      }
+      if (!name) {
+        const count = (n) => hits.filter((h) => h === n).length;
+        name = all.slice().sort((a, b) => odd(a) - odd(b) || count(b) - count(a))[0] || "";
+        unknown = pmsNames.length > 0; // PMS 명단이 없으면(캡처만 올렸으면) "명단에 없음"이라 하지 않는다
+      }
+      for (const r of p.rows) {
+        r.name = name;
+        const others = r.ocrNames.filter((n) => n !== name);
+        r.nameFixed = (fixed || others.length) && name ? (fixed ? r.ocrNames.join(", ") : others.join(", ")) : "";
+        r.nameUnknown = unknown;
+      }
+    }
+    // 다른 기관 줄 가려내기. 기관마다 과제책임자가 한 명씩 있고 기관 칸은 그 묶음 가운데에만 찍히므로,
+    // No. 순으로 "책임자 줄부터 다음 책임자 줄 전까지"를 한 기관 묶음으로 보고 그 안에 찍힌 기관명으로 정한다.
+    const byNo = out.filter((r) => r.no != null).sort((a, b) => a.no - b.no);
+    const blocks = [];
+    let cur = { rows: [], our: false, other: "" };
+    let lastLeadBirth = null;
+    for (const r of byNo) {
+      if (r.lead && r.birth !== lastLeadBirth && cur.rows.length) { blocks.push(cur); cur = { rows: [], our: false, other: "" }; }
+      if (r.lead) lastLeadBirth = r.birth;
+      cur.rows.push(r);
+      if (r.ourOrg) cur.our = true;
+      if (r.otherOrg && !cur.other) cur.other = r.otherOrg;
+    }
+    if (cur.rows.length) blocks.push(cur);
+    for (const b of blocks) {
+      if (b.other && !b.our) b.rows.forEach((r) => { r.excluded = r.otherOrg || `${b.other} 추정`; });
+    }
+    // 기관을 모르는 묶음은 예전 규칙: 다른 기관이 보이는 캡처에서 PMS 명단에 없는 이름이면 제외
     const otherLabel = [...orgsSeen][0] || "";
     for (const r of out) {
-      if (r.otherOrg) { r.excluded = r.otherOrg; continue; }
+      if (r.excluded) continue;
+      if (r.otherOrg && !r.ourOrg) { r.excluded = r.otherOrg; continue; }
+      const blk = blocks.find((b) => b.rows.includes(r));
+      if (blk && blk.our) continue;
       if (orgsSeen.size && pmsNames.length && r.nameUnknown) r.excluded = otherLabel + " 추정";
     }
     // 같은 사람(생년월일+이름)의 여러 기간 줄은 붙여서: 사람은 가장 앞 No. 순, 사람 안에서는 시작일 순
@@ -316,5 +394,5 @@ window.RcmsOcr = (() => {
     };
   }
 
-  return { readImage, parseLine, mergeRows, toParsed, bestName, similarity, projectHeader, assignBundles };
+  return { readImage, parseLine, parseLines, mergeRows, toParsed, bestName, similarity, projectHeader, assignBundles };
 })();

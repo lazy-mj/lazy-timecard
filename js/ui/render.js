@@ -184,7 +184,8 @@ function segTitle(info, label) {
 // 다른 달은 같은 열의 PMS·IRIS 두 칸을 함께 빨갛게 칠한다.
 
 function sideValue(info, otherInfo) {
-  if (info && info.rate !== 0) return info.mixed ? info.segments.map((s) => num(s.rate)).join("·") : num(info.rate);
+  // 한 달에 값이 여러 개면(월 중간에 바뀜, RCMS 같은 기간 두 줄) 옆으로 "78·100" 대신 위아래로 쌓아 칸 폭을 늘리지 않는다
+  if (info && info.rate !== 0) return info.mixed ? `<span class="multi">${info.segments.map((s) => `<span>${num(s.rate)}</span>`).join("")}</span>` : num(info.rate);
   const otherHas = otherInfo && otherInfo.rate !== 0;
   return otherHas ? `<span class="zero">0</span>` : "";
 }
@@ -250,7 +251,7 @@ function srcCell(text, cls) { return `<td class="src ${cls}">${text}</td>`; }
 function avgPair(j) {
   if (!j) return ["<td class=\"ac\">–</td>", "<td class=\"ac\">–</td>"];
   const bad = Math.abs(j.baseAvg - j.irisAvg) >= 0.005 ? " ac-bad" : "";
-  return [`<td class="ac${bad}">${num(j.baseAvg)}</td>`, `<td class="ac${bad}">${num(j.irisAvg)}</td>`];
+  return [`<td class="ac${bad}">${num(j.baseAvg)}</td>`, `<td class="ac${j.irisAvgText ? " ac-bad" : bad}">${j.irisAvgText || num(j.irisAvg)}</td>`];
 }
 
 function buildRowsHtml(result, basis) {

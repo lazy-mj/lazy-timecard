@@ -97,7 +97,7 @@ function buildSummarySheet(items) {
         VERDICT_TEXT[r.verdict] || r.verdict,
         r.monthly && r.monthly.mismatch ? r.monthly.mismatch : "",
         r.agreement ? VERDICT_TEXT[r.agreement.verdict] : "",
-        r.monthly ? r.monthly.baseAvg : "", r.monthly ? r.monthly.irisAvg : "",
+        r.monthly ? r.monthly.baseAvg : "", r.monthly ? (r.monthly.irisAvgText || r.monthly.irisAvg) : "",
         irisPeriods, notesOf(r),
       ]);
       const agrTone = r.agreement ? VERDICT_TONE[r.agreement.verdict] : null;
@@ -145,7 +145,7 @@ function buildMonthlySheet(it) {
     if (res.hasAgreement && p && p.agreement.periods.length) {
       lines.push({ label: "PMS 협약", style: XS.srcAgr, months: p.agreement.months, avg: "", agreement: true });
     }
-    lines.push({ label: res.ext || "IRIS", style: XS.srcIris, months: i ? i.months : {}, avg: r.monthly ? r.monthly.irisAvg : "" });
+    lines.push({ label: res.ext || "IRIS", style: XS.srcIris, months: i ? i.months : {}, avg: r.monthly ? (r.monthly.irisAvgText || r.monthly.irisAvg) : "" });
 
     lines.forEach((ln, idx) => {
       const first = idx === 0;
