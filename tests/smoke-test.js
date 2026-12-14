@@ -208,6 +208,42 @@ const rr = (n) => reRes.rows.find((r) => r.name === n);
 expect("재입사 두 줄 → 한 사람으로 합쳐 일치", rr("김연수").verdict, "match");
 expect("재입사 합침 안내", rr("김연수").flags.some((f) => f.text.includes("90001")), true);
 expect("축약 이름 ↔ IRIS 긴 이름 → 일치", rr("마이클").verdict, "match");
+
+// IRIS 에 같은 사람이 두 줄(국가연구자번호 같음, 중간에 과제책임자가 됨) → 합쳐서 대조
+seq = 0;
+const twoIris = [...irisHead,
+  ...irisPerson(ETRI, "가나다", "수행중", [["2026-04-01", "2026-12-31", 50]]),
+  ...irisPerson(ETRI, "다라마", "수행중", [["2026-04-01", "2026-06-30", 20]]),
+  ...irisPerson(ETRI, "다라마", "수행중", [["2026-07-01", "2026-12-31", 30]])];
+twoIris[twoIris.length - 2][6] = twoIris[twoIris.length - 4][6]; // 국가연구자번호 같게
+twoIris[twoIris.length - 2][5] = "과제책임자";
+const twoRes = Compare.run(SystemRegistry.get("PMS").parse([...splitHead("99RR0030"),
+  pmsRow("가나다", "00001/테스트실/책임연구원", "", "26/04/01 ~ 26/12/31 : 50%", [50, 50, 50, 50, 50, 50, 50, 50, 50], "사업책임자"),
+  pmsRow("다라마", "00041/테스트실/책임연구원", "", "26/04/01 ~ 26/06/30 : 20%,26/07/01 ~ 26/12/31 : 30%", [20, 20, 20, 30, 30, 30, 30, 30, 30])]),
+  SystemRegistry.get("IRIS").parse(twoIris));
+const two = twoRes.rows.find((r) => r.name === "다라마");
+expect("IRIS 같은 사람 두 줄(국가연구자번호 같음) → 합쳐서 일치", two.verdict, "match");
+expect("IRIS 두 줄 합침 안내", /IRIS에 2줄로 나뉘어 있어 합쳤어요 \(국가연구자번호 \d+ 같음, 연구자 역할 참여연구자 → 과제책임자\)/.test(two.flags.map((f) => f.text).join("\n")), true);
+// 국가연구자번호가 다르면 그대로 동명이인
+seq = 0;
+const twoIris2 = [...irisHead, ...irisPerson(ETRI, "다라마", "수행중", [["2026-04-01", "2026-06-30", 20]]), ...irisPerson(ETRI, "다라마", "수행중", [["2026-07-01", "2026-12-31", 30]])];
+const twoRes2 = Compare.run(SystemRegistry.get("PMS").parse([...splitHead("99RR0030"),
+  pmsRow("다라마", "00041/테스트실/책임연구원", "", "26/04/01 ~ 26/12/31 : 30%", [20, 20, 20, 30, 30, 30, 30, 30, 30], "사업책임자")]), SystemRegistry.get("IRIS").parse(twoIris2));
+expect("IRIS 번호 다른 같은 이름 → 동명이인 그대로", twoRes2.rows.find((r) => r.name === "다라마").verdict, "duplicate");
+
+// 재입사로 직급이 바뀜(연구연수생 → UST학생연구원), IRIS 참여구분은 '학생' 하나 → 경고 대신 기간별 직급 안내
+seq = 0;
+const rkRes = Compare.run(SystemRegistry.get("PMS").parse([...splitHead("99RR0020"),
+  pmsRow("가나다", "00001/테스트실/책임연구원", "", "26/04/01 ~ 26/12/31 : 50%", [50, 50, 50, 50, 50, 50, 50, 50, 50], "사업책임자"),
+  pmsRow("하나둘", "90011/가실/연구연수생", "", "26/04/01 ~ 26/05/31 : 100%", [100, 100, 0, 0, 0, 0, 0, 0, 0]),
+  pmsRow("하나둘", "90012/가실/연구연수생", "", "26/07/01 ~ 26/07/31 : 100%", [0, 0, 0, 100, 0, 0, 0, 0, 0]),
+  pmsRow("하나둘", "90013/가실/UST학생연구원", "", "26/09/01 ~ 26/12/31 : 100%", [0, 0, 0, 0, 0, 100, 100, 100, 100])]),
+  SystemRegistry.get("IRIS").parse([...irisHead,
+    ...irisPerson(ETRI, "가나다", "수행중", [["2026-04-01", "2026-12-31", 50]]),
+    ...irisPerson(ETRI, "하나둘", "수행중", [["2026-04-01", "2026-05-31", 100], ["2026-07-01", "2026-07-31", 100], ["2026-09-01", "2026-12-31", 100]], "학생")]));
+const rk = rkRes.rows.find((r) => r.name === "하나둘");
+expect("직급 바뀐 재입사: 학생 경고(warn) 없음", rk.flags.some((f) => f.level === "warn"), false);
+expect("직급 바뀐 재입사: 기간별 직급 안내", rk.flags.find((f) => f.text.startsWith("기간마다")).text.split(" — ")[1].split(".")[0], "4월~5월, 7월 연구연수생 · 9월~12월 UST학생연구원(학생연구원)");
 expect("미등록 없음", reRes.summary.oneSide, 0);
 expect("사업책임자만 맨 위", reRes.rows[0].name + (reRes.rows[0].isLead ? "*" : ""), "가나다*");
 expect("과제책임자는 계정 책임자 태그", rr("과제장").isSubLead && !rr("과제장").isLead, true);

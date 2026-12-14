@@ -266,10 +266,43 @@ window.Compare = (() => {
         exec: { text: list.map((p) => p.exec.text).filter(Boolean).join(" / "), total: null, periods, months: P.expandToMonths(periods) },
         agreement: list.find((p) => p.agreement.periods.length) ? list.find((p) => p.agreement.periods.length).agreement : base.agreement,
         parts: list.flatMap((p) => p.parts || []),
+        // 재입사로 직급이 바뀌는 사람(예: 연구연수생 → UST학생연구원)은 줄마다 직급과 참여한 달을 남겨둔다
+        rankSpans: list.map((p) => ({ rank: p.rank || "", empNo: p.empNo || "", months: Object.keys(p.monthly).filter((k) => p.monthly[k].rate).sort() })),
         reentry: `PMS에 ${list.length}줄로 나뉘어 있어 합쳤어요 (개인번호 ${list.map((p) => p.empNo || "-").join(" · ")}, 참여한 달이 겹치지 않음)`,
       });
     }
     return out;
+  }
+
+  // IRIS 에 같은 사람이 여러 줄(이름·국가연구자번호가 같음)로 나뉜 경우 — 예: 중간에 과제책임자가 되면서 줄이 갈림.
+  // 국가연구자번호가 같으면 같은 사람이 확실하므로 참여기간을 모아 한 사람으로 합친다.
+  function combineSameResearcher(people) {
+    const groups = new Map();
+    const out = [];
+    for (const p of people) {
+      const no = String(p.researcherNo || "").trim();
+      if (!no) { out.push(p); continue; }
+      const k = `${norm(p.name)}|${no}`;
+      if (!groups.has(k)) { groups.set(k, [p]); out.push(k); } else groups.get(k).push(p);
+    }
+    return out.map((x) => {
+      if (typeof x !== "string") return x;
+      const list = groups.get(x);
+      if (list.length < 2) return list[0];
+      const periods = list.flatMap((p) => p.periods).sort((a, b) => P.cmp(a.start, b.start));
+      const roles = [...new Set(list.map((p) => p.role).filter(Boolean))];
+      const kinds = [...new Set(list.map((p) => p.kind).filter(Boolean))];
+      const status = list.some((p) => norm(p.status) === "수행중") ? list.find((p) => norm(p.status) === "수행중").status : list[0].status;
+      return {
+        ...list[0],
+        kind: kinds.join(" / "),
+        role: roles.join(" → "),
+        status,
+        periods,
+        months: P.expandToMonths(periods),
+        reentry: `${(list[0].source || "IRIS")}에 ${list.length}줄로 나뉘어 있어 합쳤어요 (국가연구자번호 ${list[0].researcherNo} 같음${roles.length > 1 ? `, 연구자 역할 ${roles.join(" → ")}` : ""})`,
+      };
+    });
   }
 
   // 한쪽에만 있는 이름끼리, 한 이름이 다른 이름에 포함되면(PMS 축약 이름 ⊂ IRIS 전체 이름, 외국인 등) 같은 사람으로 본다.
@@ -302,7 +335,7 @@ window.Compare = (() => {
 
     const pmsPeople = combineReentries(pmsParsed.people);
     const pmsByName = groupByName(pmsPeople);
-    const irisByName = groupByName(irisParsed.people);
+    const irisByName = groupByName(combineSameResearcher(irisParsed.people));
     const aliasNotes = linkContainedNames(pmsByName, irisByName);
     const otherByName = groupByName(irisParsed.others || []);
 
@@ -335,13 +368,36 @@ window.Compare = (() => {
       const iris = is[0] || null;
       const flags = [];
       if (pms && pms.reentry) flags.push({ level: "info", text: pms.reentry });
+      if (iris && iris.reentry) flags.push({ level: "info", text: iris.reentry });
       if (aliasNotes.has(key)) flags.push({ level: "warn", text: aliasNotes.get(key) });
       // 학생 구분 확인: PMS 직급이 학생연구원(위촉연구원·UST학생연구원·학연학생)인지와 IRIS 참여구분 '학생'이 서로 맞는지.
       // 동·하계 연구연수생은 학생연구원이 아니다.
       if (iris && pms && !avgOnly) { // RCMS 화면엔 참여구분(학생)이 없어서 건너뜀
         const irisStudent = norm(iris.kind) === "학생";
         const pmsStudent = STUDENT_RANK.test(norm(pms.rank));
-        if (irisStudent && !pmsStudent) {
+        // 재입사로 합친 사람: 기간마다 직급이 다르면(학생연구원인 기간과 아닌 기간이 섞임) 경고 대신 기간별 직급을 알려준다
+        const spans = (pms.rankSpans || []).filter((x) => x.months.length);
+        const mixed = spans.length > 1 && spans.some((x) => STUDENT_RANK.test(norm(x.rank))) && spans.some((x) => !STUDENT_RANK.test(norm(x.rank)));
+        if (mixed) {
+          const m = (k) => `${Number(k.slice(5))}월`;
+          const span = (ks) => {
+            const runs = []; // 이어지는 달끼리 묶기: 1·2월, 6·7월 → "1~2월, 6~7월"
+            for (const k of ks) {
+              const last = runs[runs.length - 1];
+              const prev = last && last[last.length - 1];
+              const next = prev && (Number(prev.slice(5)) % 12) + 1 === Number(k.slice(5));
+              if (next) last.push(k); else runs.push([k]);
+            }
+            return runs.map((r) => (r.length === 1 ? m(r[0]) : `${m(r[0])}~${m(r[r.length - 1])}`)).join(", ");
+          };
+          const byRank = new Map();
+          for (const x of spans.slice().sort((a, b) => a.months[0].localeCompare(b.months[0]))) {
+            const k = x.rank || "-";
+            byRank.set(k, [...(byRank.get(k) || []), ...x.months]);
+          }
+          const detail = [...byRank].map(([r, ks]) => `${span(ks.sort())} ${r}${STUDENT_RANK.test(norm(r)) ? "(학생연구원)" : ""}`).join(" · ");
+          flags.push({ level: "info", text: `기간마다 PMS 직급이 달라요 — ${detail}. IRIS 참여구분은 '${iris.kind || "-"}' 하나라서 어느 기간 기준인지 확인해주세요` });
+        } else if (irisStudent && !pmsStudent) {
           flags.push({ level: "warn", text: `IRIS 참여구분이 '학생'인데 PMS 직급은 '${pms.rank || "-"}'이에요 — 학생연구원(위촉연구원·UST학생연구원·학연학생)이 아니면 IRIS 구분을 확인해주세요` });
         } else if (pmsStudent && !irisStudent) {
           flags.push({ level: "warn", text: `PMS 직급은 학생연구원(${pms.rank})인데 IRIS 참여구분은 '${iris.kind || "-"}'이에요 — 확인해주세요` });
