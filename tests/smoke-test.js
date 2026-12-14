@@ -242,5 +242,90 @@ expect("RCMS 22.5 vs PMS 평균 22.22 → 불일치", rcr("차카타").verdict, 
 expect("RCMS 사아자 40 vs 10 → 불일치", rcr("사아자").verdict, "mismatch");
 expect("RCMS 가나다 일치", rcr("가나다").verdict, "match");
 
+// ---- RCMS: 참여기간별 두 줄 + 다른 기관 줄 섞임 (캡처 3장, 앞뒤 캡처끼리 한 줄씩 겹침) ----
+// 기관 칸이 합쳐진 표라 기관명은 묶음 가운데 줄에만 찍힘. 다른 기관 3줄(17~19)은 대조에서 빠져야 함.
+const splitLines = [
+  ["No. 연구개발기관 참여구분 성명 생년월일 내/외국인구분 인건비계상률 참여시작일 참여종료일 채용형태",
+   "1 과제책임자 가나다 1975.01.01 내국인 35 2026.04.01 2026.07.31 기존인력",
+   "2 가나다 1975.01.01 내국인 30 2026.08.01 2026.12.31 기존인력",
+   "3 라마바 2003.02.02 내국인 100 2026.07.01 2026.08.31 기존인력",
+   "4 한국전자통신연구원 참여연구자 사아자 1972.03.03 내국인 55 2026.11.01 2026.12.31 기존인력",
+   "7 차카타 1963.04.04 내국인 45 2026.04.01 2026.08.31 기존인력"],
+  ["No. 연구개발기관 참여구분 성명 생년월일 내/외국인구분 인건비계상률 참여시작일 참여종료일 채용형태",
+   "7 차카타 1963.04.04 내국인 45 2026.04.01 2026.08.31 기존인력",
+   "8 차카타 1963.04.04 내국인 40 2026.09.01 2026.12.31 기존인력",
+   "13 파하가 2004.05.05 내국인 100 2026.07.01 2026.08.31 기존인력"],
+  ["13 파하가 2004.05.05 내국인 100 2026.07.01 2026.08.31 기존인력",
+   "16 연구지원인력 나다라 1991.06.06 내국인 25 2026.08.01 2026.12.31 기존인력",
+   "17 과제책임자 마바사 1977.07.07 내국인 30 2026.04.01 2026.12.31 기존인력",
+   "18 (주)테스트텍 참여연구자 아자차 1980.08.08 내국인 30 2026.04.01 2026.12.31 기존인력",
+   "19 카타파 1981.09.09 내국인 20 2026.04.01 2026.12.31 기존인력"],
+];
+const splitPms = [...splitHead("99RC0020"),
+  pmsRow("가나다", "00011/테스트실/책임연구원", "", "26/04/01 ~ 26/07/31 : 35%, 26/08/01 ~ 26/12/31 : 30%", [35, 35, 35, 35, 30, 30, 30, 30, 30], "사업책임자"),
+  pmsRow("라마바", "00012/테스트실/연구원", "", "26/07/01 ~ 26/08/31 : 100%", [0, 0, 0, 100, 100, 0, 0, 0, 0]),
+  pmsRow("사아자", "00013/테스트실/연구원", "", "26/11/01 ~ 26/12/31 : 55%", [0, 0, 0, 0, 0, 0, 0, 55, 55]),
+  pmsRow("차카타", "00014/테스트실/연구원", "", "26/04/01 ~ 26/12/31 : 45%", [45, 45, 45, 45, 45, 45, 45, 45, 45]),
+  pmsRow("파하가", "00015/테스트실/연구원", "", "26/07/01 ~ 26/08/31 : 100%", [0, 0, 0, 100, 100, 0, 0, 0, 0]),
+  pmsRow("나다라", "00016/테스트실/연구원", "", "26/08/01 ~ 26/12/31 : 25%", [0, 0, 0, 0, 25, 25, 25, 25, 25])];
+const sP = SystemRegistry.get("PMS").parse(splitPms);
+const sRows = RcmsOcr.mergeRows(splitLines.map((ls) => ls.map(RcmsOcr.parseLine).filter(Boolean)), sP.people.map((p) => p.name));
+const kept = sRows.filter((r) => !r.excluded);
+console.log("\n  [RCMS 확인표] 대조에 쓰는 줄");
+kept.forEach((r) => console.log(`   ${String(r.no).padStart(2)} ${r.name} ${r.birth} ${String(r.rate).padStart(3)}% ${r.start}~${r.end}${r.part ? `  (기간 ${r.part.index}/${r.part.count})` : ""}  캡처 ${r.sources.map((n) => "#" + n).join(" ")}`));
+console.log("  [다른 기관으로 뺀 줄]");
+sRows.filter((r) => r.excluded).forEach((r) => console.log(`   ${String(r.no).padStart(2)} ${r.name} — ${r.excluded}`));
+console.log("");
+expect("RCMS 다른 기관 3줄 뺌", sRows.filter((r) => r.excluded).map((r) => r.no).join(","), "17,18,19");
+expect("RCMS 기관명 찍힌 줄은 그 기관명", sRows.find((r) => r.no === 18).excluded, "(주)테스트텍");
+expect("RCMS 우리 기관 8줄 / 6명", `${kept.length}/${new Set(kept.map((r) => r.name)).size}`, "8/6");
+expect("RCMS 기간별 두 줄은 따로 + 붙어서", kept.slice(0, 2).map((r) => `${r.name}${r.rate}`).join(","), "가나다35,가나다30");
+expect("RCMS 기간별 두 줄 표시", kept.slice(0, 2).map((r) => r.part && `${r.part.index}/${r.part.count}`).join(","), "1/2,2/2");
+expect("RCMS 기간별 줄은 충돌 아님", kept.filter((r) => r.name === "가나다" || r.name === "차카타").every((r) => !Object.keys(r.conflicts).length), true);
+expect("RCMS 겹친 캡처의 같은 줄은 합침(7번 #1 #2)", kept.find((r) => r.no === 7).sources.join(","), "1,2");
+expect("RCMS 13번도 겹친 줄 합침(#2 #3)", kept.find((r) => r.no === 13).sources.join(","), "2,3");
+const sParsed = RcmsOcr.toParsed(sRows);
+expect("RCMS 대조용은 사람 단위 6명", sParsed.people.length, 6);
+expect("RCMS 가나다 기간 2개", sParsed.people.find((p) => p.name === "가나다").periods.length, 2);
+const sRes = Compare.run(sP, sParsed);
+const sr = (n) => sRes.rows.find((r) => r.name === n);
+expect("RCMS 기간별 35/30 = PMS 기간별 → 일치", ["match", "avg-match"].includes(sr("가나다").verdict), true);
+expect("RCMS 차카타 45/40 vs PMS 45 내내 → 불일치", sr("차카타").verdict, "mismatch");
+expect("RCMS 불일치 안내에 기간별 비교", sr("차카타").monthly.avgNote, "RCMS 참여기간 2줄 — 04월~08월 RCMS 45% = PMS 45% · 09월~12월 RCMS 40% ≠ PMS 45%");
+expect("RCMS 다른 기관 사람은 대조표에 없음", ["마바사", "아자차", "카타파"].some((n) => sr(n)), false);
+expect("RCMS 미등록 없음", sRes.summary.oneSide, 0);
+
+// ---- RCMS: 여러 과제 캡처를 한꺼번에 — 참여자가 똑같이 겹치는 과제 3개 (참여율만 다름) ----
+// 캡처 5장(올린 순서): 과제1 [과제번호 줄 + 1~3] [3~4] / 과제2 [과제번호 줄 + 1~4] / 과제3 [1~2, 과제번호 없음] [2~4]
+const team = [["가나다", "1975.01.01"], ["라마바", "1980.02.02"], ["사아자", "1985.03.03"], ["차카타", "1990.04.04"]];
+const teamRates = { 1: [30, 20, 10, 40], 2: [20, 30, 40, 10], 3: [10, 10, 20, 20] };
+const teamRow = (proj, i) => `${i + 1} ${team[i][0]} ${team[i][1]} 내국인 ${teamRates[proj][i]} 2026.04.01 2026.12.31 기존인력`;
+const hdr = (code) => `과제선택 정상 진행 단건 테스트 과제 ${code} 0/1 테스트부 2026.04.01 ~ 2026.12.31 가나다 한국전자통신연구원`;
+const multiImgs = [
+  [hdr("99887701"), teamRow(1, 0), teamRow(1, 1), teamRow(1, 2)],
+  [teamRow(1, 2), teamRow(1, 3)],
+  [hdr("99887702"), teamRow(2, 0), teamRow(2, 1), teamRow(2, 2), teamRow(2, 3)],
+  [teamRow(3, 0), teamRow(3, 1)],
+  [teamRow(3, 1), teamRow(3, 2), teamRow(3, 3)],
+];
+const bundleKeys = RcmsOcr.assignBundles(multiImgs.map((ls) => ({ rows: ls.map(RcmsOcr.parseLine).filter(Boolean), header: RcmsOcr.projectHeader(ls) })));
+expect("RCMS 과제선택 줄은 사람 줄로 안 읽음", RcmsOcr.parseLine(hdr("99887701")), null);
+expect("RCMS 과제번호 읽기", RcmsOcr.projectHeader(multiImgs[0]), "99887701");
+expect("RCMS 캡처 5장 → 과제 3묶음", bundleKeys.map((k) => "abc"[[...new Set(bundleKeys)].indexOf(k)]).join(""), "aabcc");
+const teamPms = (code, proj) => SystemRegistry.get("PMS").parse([...splitHead(code),
+  ...team.map(([n], i) => pmsRow(n, `0002${i}/테스트실/연구원`, "", `26/04/01 ~ 26/12/31 : ${teamRates[proj][i]}%`, Array(9).fill(teamRates[proj][i])))]);
+const pmsFiles = [{ id: 1, parsed: teamPms("99XA0110", 1) }, { id: 2, parsed: teamPms("99XB0210", 2) }, { id: 3, parsed: teamPms("99XC0310", 3) }];
+const uniq = [...new Set(bundleKeys)];
+// 묶음 순서를 섞어서(3,1,2) 넘겨도 계상률로 제 짝을 찾아야 함
+const extFiles = [2, 0, 1].map((b) => ({
+  id: 11 + b,
+  parsed: RcmsOcr.toParsed(RcmsOcr.mergeRows(multiImgs.filter((_, n) => bundleKeys[n] === uniq[b]).map((ls) => ls.map(RcmsOcr.parseLine).filter(Boolean)), team.map((t) => t[0]))),
+}));
+const mp = Compare.suggestPairs(pmsFiles, extFiles);
+expect("RCMS 참여자 같은 과제 3개 → 계상률로 1:1 짝", `${mp[1]},${mp[2]},${mp[3]}`, "11,12,13");
+expect("RCMS 과제끼리 합산 안 됨", new Set(Object.values(mp)).size, 3);
+const mRes = Compare.run(pmsFiles[1].parsed, extFiles.find((e) => e.id === 12).parsed);
+expect("RCMS 과제2 짝 대조 전원 일치", mRes.rows.every((r) => ["match", "avg-match"].includes(r.verdict)), true);
+
 if (failed) { console.log(`\n❌ ${failed}개 실패`); process.exit(1); }
 console.log("\n✅ 스모크 테스트 통과");

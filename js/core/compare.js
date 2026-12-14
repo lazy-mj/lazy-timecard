@@ -91,7 +91,11 @@ window.Compare = (() => {
 
   // RCMS 처럼 외부시스템에 연평균 참여율만 있을 때: 달마다 값은 비교하지 않고
   //  (1) 참여한 달이 서로 같은지  (2) PMS 참여기간 평균 = 외부 계상률 인지로 판정한다.
+  // RCMS 에 한 사람이 참여기간별로 여러 줄이면(예: 4~7월 35%, 8~12월 30%) 기간마다 따로
+  // "그 기간 PMS 평균 = 그 줄의 계상률"인지 본다.
   function judgeAvgOnly(baseMonths, ext, keys) {
+    const extPeriods = ext.periods.filter((p) => p.rate > 0);
+    if (extPeriods.length > 1) return judgeAvgOnlyByPeriod(baseMonths, ext, keys, extPeriods);
     const baseAvg = P.averageRate(baseMonths);
     const extRate = ext.periods.length ? ext.periods[0].rate : 0;
     const avgEqual = Math.abs(baseAvg.avg - extRate) < EPS;
@@ -124,6 +128,52 @@ window.Compare = (() => {
       out.verdict = "avg-near";
       out.avgNote = `RCMS 계상률 ${extRate}% ≈ PMS 평균 ${round2(baseAvg.avg)}% (${baseAvg.count}개월) — 반올림 차이인지 확인해주세요`;
     }
+    return out;
+  }
+
+  function judgeAvgOnlyByPeriod(baseMonths, ext, keys, extPeriods) {
+    const f = (k) => `${k.slice(5)}월`;
+    const groups = extPeriods.map((p) => {
+      const pKeys = Object.keys(P.expandToMonths([p])).sort();
+      const sub = {};
+      pKeys.forEach((k) => { if (baseMonths[k]) sub[k] = baseMonths[k]; });
+      const b = P.averageRate(sub);
+      const eq = Math.abs(b.avg - p.rate) < EPS;
+      const near = !eq && b.count > 0 && Math.abs(b.avg - p.rate) < 1 && Math.round(b.avg) === Math.round(p.rate);
+      const label = pKeys.length ? (pKeys.length === 1 ? f(pKeys[0]) : `${f(pKeys[0])}~${f(pKeys[pKeys.length - 1])}`) : "";
+      return { rate: p.rate, keys: new Set(pKeys), baseAvg: b.avg, eq, near, label };
+    });
+    const allOk = groups.every((g) => g.eq || g.near);
+    const anyNear = groups.some((g) => g.near);
+    const cells = {};
+    let mismatch = 0, partial = 0, compared = 0, review = 0;
+    for (const k of keys) {
+      const a = baseMonths[k], b = ext.months[k];
+      const aOn = a && a.rate > 0, bOn = b && b.rate > 0;
+      if (!aOn && !bOn) { cells[k] = { status: "none", base: a || null, iris: b || null }; continue; }
+      compared++;
+      const isPartial = !!((a && a.partial) || (b && b.partial));
+      if (isPartial) partial++;
+      const g = groups.find((x) => x.keys.has(k));
+      let status = "match";
+      if (aOn !== bOn || !g || (!g.eq && !g.near)) status = "mismatch";
+      else if (g.near) { status = "review"; review++; }
+      if (status === "mismatch") mismatch++;
+      cells[k] = { status, partial: isPartial, base: a || null, iris: b || null };
+    }
+    const onlyOneSide = keys.some((k) => !!(baseMonths[k] && baseMonths[k].rate > 0) !== !!(ext.months[k] && ext.months[k].rate > 0));
+    const baseAvg = P.averageRate(baseMonths), extAvg = P.averageRate(ext.months);
+    const detail = groups.map((g) => `${g.label} RCMS ${g.rate}% ${g.eq ? "=" : g.near ? "≈" : "≠"} PMS ${round2(g.baseAvg)}%`).join(" · ");
+    const out = {
+      cells, mismatch, review, partial, compared,
+      baseAvg: round2(baseAvg.avg), baseMonthsCount: baseAvg.count,
+      irisAvg: round2(extAvg.avg), irisMonthsCount: Object.keys(ext.months).length,
+      verdict: "match", avgNote: `RCMS 참여기간 ${groups.length}줄 — ${detail}`, byPeriod: groups.map((g) => ({ label: g.label, rate: g.rate, baseAvg: round2(g.baseAvg), eq: g.eq, near: g.near })),
+    };
+    if (!Object.keys(baseMonths).length) { out.verdict = "nodata"; return out; }
+    if (onlyOneSide || !allOk) out.verdict = "mismatch";
+    else if (anyNear) out.verdict = "avg-near";
+    else out.verdict = "avg-match";
     return out;
   }
 
@@ -384,15 +434,53 @@ window.Compare = (() => {
     return { common, total: pmsNames.length, ratio: pmsNames.length ? common / pmsNames.length : 0 };
   }
 
+  // RCMS(연평균만) 짝 후보용: 겹치는 사람 중 "RCMS 계상률 = 그 기간 PMS 평균"인 사람의 비율.
+  // 같은 연구실 과제끼리는 참여자가 거의 겹쳐서 이름만으로는 어느 과제인지 구분이 안 되지만,
+  // 과제마다 참여율은 달라서 계상률이 맞는지가 강한 신호가 된다.
+  function rateFit(pmsParsed, extParsed) {
+    if (!pmsParsed || !pmsParsed.ok || !extParsed || !extParsed.ok) return { fit: 0, common: 0, ratio: 0 };
+    const pmsByName = new Map();
+    for (const p of pmsParsed.people) {
+      const k = norm(p.name);
+      if (!pmsByName.has(k)) pmsByName.set(k, {});
+      const acc = pmsByName.get(k);
+      for (const [m, v] of Object.entries(p.monthly)) {
+        if (!acc[m]) acc[m] = { rate: 0 };
+        acc[m].rate += v.rate || 0;
+      }
+    }
+    let fit = 0, common = 0;
+    for (const e of extParsed.people) {
+      const months = pmsByName.get(norm(e.name));
+      if (!months) continue;
+      common++;
+      const periods = e.periods.filter((x) => x.rate > 0);
+      if (!periods.length) continue;
+      const ok = periods.every((per) => {
+        const keys = Object.keys(P.expandToMonths([per]));
+        const sub = {};
+        keys.forEach((k) => { if (months[k]) sub[k] = months[k]; });
+        const a = P.averageRate(sub);
+        return a.count > 0 && Math.abs(a.avg - per.rate) < 0.5;
+      });
+      if (ok) fit++;
+    }
+    return { fit, common, ratio: common ? fit / common : 0 };
+  }
+
   // PMS 파일마다 이름이 가장 많이 겹치는 IRIS 파일을 고른다 (겹침 비율 높은 쌍부터, 한 IRIS는 한 번만).
   // 절반 미만으로 겹치면 짝을 추천하지 않는다 - 엉뚱한 짝이 조용히 대조되는 게 가장 위험하므로.
   function suggestPairs(pmsList, irisList) {
     const cands = [];
+    const isAvgOnly = (i) => !!(i.parsed && i.parsed.ok && i.parsed.meta && i.parsed.meta.avgOnly);
     for (const p of pmsList) for (const i of irisList) {
       const ov = nameOverlap(p.parsed, i.parsed);
-      if (ov.ratio >= 0.5) cands.push({ pmsId: p.id, irisId: i.id, ratio: ov.ratio, common: ov.common });
+      if (ov.ratio < 0.5) continue;
+      // RCMS 는 계상률이 맞는 사람 비율을 먼저 본다 (참여자가 겹치는 과제끼리 구분)
+      const fit = isAvgOnly(i) ? rateFit(p.parsed, i.parsed).ratio : 0;
+      cands.push({ pmsId: p.id, irisId: i.id, ratio: ov.ratio, common: ov.common, fit, avgOnly: isAvgOnly(i) });
     }
-    cands.sort((a, b) => b.ratio - a.ratio || b.common - a.common);
+    cands.sort((a, b) => b.fit - a.fit || b.ratio - a.ratio || b.common - a.common);
     const usedP = new Set(), usedI = new Set(), pairs = {};
     // 1차: 1:1 로 가장 잘 맞는 쌍부터
     for (const c of cands) {
@@ -412,7 +500,8 @@ window.Compare = (() => {
       if (usedP.has(c.pmsId)) continue;
       const fam = familyOf(codeOf(c.pmsId));
       const sameFamily = fam && Object.entries(pairs).some(([pid, iid]) => iid === c.irisId && familyOf(codeOf(isNaN(pid) ? pid : Number(pid))) === fam);
-      if (!sameFamily && c.ratio < 0.8) continue;
+      // RCMS 는 같은 연구실 과제끼리 참여자가 많이 겹쳐서 80% 겹침으로는 같은 과제인지 알 수 없다 → 과제번호로만
+      if (!sameFamily && (c.avgOnly || c.ratio < 0.8)) continue;
       usedP.add(c.pmsId);
       pairs[c.pmsId] = c.irisId;
     }
@@ -492,5 +581,5 @@ window.Compare = (() => {
   }
 
   const isStudentRank = (rank) => STUDENT_RANK.test(norm(rank));
-  return { run, compareMonths, judge, nameOverlap, suggestPairs, mergePms, isStudentRank };
+  return { run, compareMonths, judge, nameOverlap, rateFit, suggestPairs, mergePms, isStudentRank };
 })();

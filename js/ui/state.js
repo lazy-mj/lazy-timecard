@@ -12,8 +12,9 @@ window.AppState = (() => {
     resultShown: false,
     lastResults: [],    // [{ label, pmsName, irisName, result }] - 엑셀 내보내기가 이 데이터를 사용
     basis: "monthly",   // 결과 표 기준: "monthly"(월별 인건비 참여율) | "agreement"(협약사업)
-    // RCMS 캡처 묶음 (엑셀이 없어서 캡처를 글자 인식). 확인표 내용은 files 안의 가상 항목(type "RCMS")으로 대조에 들어간다.
-    rcms: { images: [], rows: [], edited: false, busy: false, fileId: null },
+    // RCMS 캡처 (엑셀이 없어서 캡처를 글자 인식). 과제별 묶음마다 확인표가 있고,
+    // 묶음 하나가 files 안의 가상 항목(type "RCMS", bundle 키) 하나로 대조에 들어간다.
+    rcms: { images: [], bundles: {}, busy: false },
   };
   let fileIdSeq = 1;
   function nextFileId() { return fileIdSeq++; }

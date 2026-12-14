@@ -764,6 +764,18 @@ table.rc-table td.warn { background: #FFF4D6; }
 table.rc-table td.warn input { font-weight: 700; color: #8A5A00; }
 .rc-note { font-size: 10.5px; color: #8A5A00; margin-top: 1px; }
 .rc-src { color: var(--text-muted); font-size: 11.5px; }
+/* 같은 사람의 참여기간별 줄: 연한 배경으로 묶고, 이어지는 줄은 위 경계선 없이 붙인다 */
+table.rc-table tr.rc-part td { background: #F5F7FF; }
+table.rc-table tr.rc-part td.warn { background: #FFF4D6; }
+table.rc-table tr.rc-part-cont td { border-top: none; }
+table.rc-table tr.rc-part:has(+ tr.rc-part-cont) td { border-bottom: 1px dashed #C7D2FE; }
+.tag.tag-part { display: inline-block; white-space: nowrap; margin-top: 2px; font-size: 10.5px; padding: 1px 6px; border-radius: 999px; background: #E0E7FF; color: #3730A3; font-weight: 600; }
+/* 다른 기관으로 뺀 줄 */
+.rc-excluded { margin-top: 10px; padding: 10px 12px; background: #F8FAFC; border: 1px dashed var(--border); border-radius: 10px; font-size: 12.5px; }
+.rc-excluded .rc-ex-hint { display: block; color: var(--text-muted); margin: 2px 0 6px; }
+.rc-excluded ul { list-style: none; margin: 0; padding: 0; }
+.rc-excluded li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 3px 0; color: var(--text-muted); }
+.rc-excluded .rc-restore { padding: 2px 10px; font-size: 12px; }
 .rc-del { border: 0; background: none; color: var(--text-muted); cursor: pointer; }
 .rc-del:hover { color: var(--danger); }
 .rc-foot { display: flex; align-items: center; gap: 12px; margin-top: 8px; font-size: 12.5px; }
@@ -775,3 +787,12 @@ td.src-rcms { color: #5E35B1; background: #F6F3FD; }
 .rc-table-wrap { max-height: 460px; overflow-y: auto; }
 
 table.grid th.ac-h { line-height: 1.25; }
+
+/* RCMS 캡처 과제별 묶음 */
+.rc-thumb-wrap { display: flex; flex-direction: column; gap: 4px; }
+.rc-move { font: inherit; font-size: 11.5px; padding: 2px 4px; border: 1px solid var(--border); border-radius: 6px; background: #fff; max-width: 150px; }
+.rc-bundle { margin-top: 14px; }
+.rc-bundle + .rc-bundle { padding-top: 14px; border-top: 1px dashed var(--border); }
+.rc-bundle-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 13px; }
+.rc-bundle-src { color: var(--text-muted); }
+.rc-bundle-del { margin-left: auto; padding: 3px 10px; font-size: 12px; }

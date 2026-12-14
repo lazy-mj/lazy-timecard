@@ -271,6 +271,8 @@ function buildRowsHtml(result, basis) {
         irisMonths = row.iris.months;
         if (verdict === "avg-match" && j.avgNote) notes.unshift({ level: "ok", text: j.avgNote });
         if (verdict === "avg-near" && j.avgNote) notes.unshift({ level: "warn", text: j.avgNote });
+        // RCMS 참여기간이 여러 줄인데 어긋나면, 어느 기간이 다른지 보여준다
+        if (verdict === "mismatch" && j.byPeriod && j.avgNote) notes.unshift({ level: "warn", text: j.avgNote });
       } else if (row.kind === "pmsOnly") {
         pmsMonths = basis === "agreement" ? row.pms.agreement.months : row.pms.monthly;
         notes.unshift({ level: "warn", text: result.ext === "RCMS" ? "RCMS 캡처에서 이 이름을 찾지 못했어요" : "IRIS(한국전자통신연구원)에서 이 이름을 찾지 못했어요" });
